@@ -1,0 +1,42 @@
+name: Sync upstream source only
+on:
+  schedule:
+    - cron: "43 4 * * *"
+    - cron: "43 16 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-policy-master
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.repository == 'reliable-ly0411/ardupilot' && github.ref == 'refs/heads/master'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Test synchronization and release-policy safeguards
+        run: python3 -m unittest discover -s .github/release_policy -p 'test_*.py' -v
+      - name: Advance only master source without changing workflow or release policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          before=$(git rev-parse HEAD)
+          git fetch --no-recurse-submodules --no-tags https://github.com/ArduPilot/ardupilot.git refs/heads/master
+          upstream=$(git rev-parse FETCH_HEAD)
+          next=$(bash .github/release_policy/sync_source.sh "$upstream" 4a384da1ff857400645a283d8d86570a7109d9ed)
+          if [[ "$next" != "$before" ]]; then
+            [[ "$(git show -s --format=%P "$next")" == "$before" ]]
+            git diff --quiet "$before" "$next" -- .github/workflows .github/release_policy
+            git push origin "$next:refs/heads/master"
+            [[ "$(git ls-remote --refs origin refs/heads/master | cut -f1)" == "$next" ]]
+          fi
+          printf 'Source only: %s → %s (upstream %s); no mirror, tags, build or publication.\n' "$before" "$next" "$upstream" >> "$GITHUB_STEP_SUMMARY"

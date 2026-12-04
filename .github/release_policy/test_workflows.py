@@ -28,11 +28,12 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertIn('python3 .github/release_policy/policy.py materialize', text)
             self.assertIn('ref: ${{ inputs.source_ref || github.sha }}', text)
 
-    def test_build_is_conditional_and_manual_sync_defaults_to_sync_only(self):
+    def test_build_is_conditional_and_manual_exact_sync_defaults_to_plan(self):
         text = (ROOT / 'workflows/sync-upstream.yml').read_text()
         self.assertIn("python3 .github/release_policy/source_mirror.py", text)
         self.assertNotIn("uses: ./.github/workflows/release-build.yml", text)
-        self.assertIn('default: sync-source', text)
+        self.assertIn('default: plan', text)
+        self.assertNotIn('schedule:', text)
         start = text.index('      - name: Mirror one new formal source release')
         step = text[start:].split('\n      - name: ', 1)[0]
         self.assertEqual(
@@ -45,10 +46,7 @@ class WorkflowPolicyTests(unittest.TestCase):
     def test_full_sync_is_guarded_and_master_has_no_early_push(self):
         text = (ROOT / 'workflows/sync-upstream.yml').read_text()
         self.assertIn("github.repository == 'reliable-ly0411/ardupilot' && github.ref == 'refs/heads/master'", text)
-        self.assertEqual(
-            re.findall(r'^\s*- cron: "([^"]+)"$', text, re.M),
-            ['43 4 * * *', '43 16 * * *']
-        )
+        self.assertNotIn('schedule:', text)
         self.assertIn('group: release-policy-master', text)
         self.assertIn('timeout-minutes: 20', text)
         self.assertIn('id: merge', text)
@@ -56,7 +54,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn('EXPECTED_MASTER: ${{ steps.merge.outputs.master_before }}', text)
         self.assertIn('sync_refs.py --expected-master "$EXPECTED_MASTER" --apply', text)
         exact = text.split('\n  sync:\n', 1)[1]
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.action != 'sync-source'", exact)
+        self.assertIn("github.event_name == 'workflow_dispatch'", exact)
         self.assertNotIn('git push origin', exact)
         self.assertNotIn('git push --mirror', text)
         self.assertNotIn('git push --tags', text)
@@ -66,9 +64,16 @@ class WorkflowPolicyTests(unittest.TestCase):
         subprocess.run(['bash', str(Path(__file__).with_name('test_sync_source.sh'))], check=True)
 
     def test_schedule_uses_only_the_downstream_source_route(self):
-        text = (ROOT / 'workflows/sync-upstream.yml').read_text()
-        source, exact = text.split('\n  sync:\n', 1)
-        self.assertIn("github.event_name == 'schedule' || inputs.action == 'sync-source'", source)
+        exact = (ROOT / 'workflows/sync-upstream.yml').read_text()
+        source = (ROOT / 'workflows/sync-source-only.yml').read_text()
+        self.assertEqual(
+            re.findall(r'^\s*- cron: "([^"]+)"$', source, re.M),
+            ['43 4 * * *', '43 16 * * *']
+        )
+        self.assertIn('workflow_dispatch:', source)
+        self.assertIn("github.repository == 'reliable-ly0411/ardupilot' && github.ref == 'refs/heads/master'", source)
+        self.assertIn('group: release-policy-master', source)
+        self.assertNotIn('schedule:', exact)
         self.assertIn('git push origin "$next:refs/heads/master"', source)
         self.assertIn('git diff --quiet "$before" "$next" -- .github/workflows .github/release_policy', source)
         for forbidden in ('--apply', 'source_mirror.py', 'upstream-master', 'refs/tags/', 'gh release'):
@@ -77,7 +82,7 @@ class WorkflowPolicyTests(unittest.TestCase):
 
     def test_manual_plan_has_no_apply_or_release(self):
         text = (ROOT / 'workflows/sync-upstream.yml').read_text()
-        self.assertIn('options: [sync-source, sync, plan, check-releases]', text)
+        self.assertIn('options: [plan, sync, check-releases]', text)
         self.assertIn('SYNC_ACTION: ${{ inputs.action }}', text)
         plan = text.split('if [[ "$SYNC_ACTION" == plan ]]; then', 1)[1].split('else', 1)[0]
         self.assertIn('sync_refs.py --expected-master "$EXPECTED_MASTER"', plan)
