@@ -1,15 +1,12 @@
-name: Sync upstream
+name: Sync exact upstream refs (manual)
 on:
-  schedule:
-    - cron: "43 4 * * *"
-    - cron: "43 16 * * *"
   workflow_dispatch:
     inputs:
       action:
-        description: Sync maintained branches and tags, run a read-only plan, or inspect new formal releases
+        description: Plan exact refs, explicitly sync exact refs, or inspect new formal releases
         type: choice
-        options: [sync, plan, check-releases]
-        default: sync
+        options: [plan, sync, check-releases]
+        default: plan
       retry_release_id:
         description: Explicit retry of one failed release ID (no historical backfill)
         type: string
@@ -21,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sync:
-    if: github.repository == 'reliable-ly0411/ardupilot' && github.ref == 'refs/heads/master'
+    if: github.repository == 'reliable-ly0411/ardupilot' && github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
     runs-on: ubuntu-latest
